@@ -1,3 +1,5 @@
+// When this file changes, bump the ?v= number where index.html and log-recategorizer.html import it,
+// so browsers do not keep using an old cached copy.
 // Shared access logic for the time clock pages (index.html and log-recategorizer.html).
 //
 // Data layout in Firestore (separate from the shared "public/data" area used by the visits app):
