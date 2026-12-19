@@ -1844,7 +1844,7 @@ window.handleAddEmployee = async function() {
         showMessage("Employee Saved", `${name.trim() || email.trim()} can now sign in to the time clock with ${email.trim().toLowerCase()}.`, false);
         if (employeeId !== viewedEmployeeId && !existing) {
             viewedEmployeeId = employeeId;
-            updateViewingBanner();
+            renderEmployeePicker(); // keeps the dropdown and banner on the person now shown
             loadStateFromFirestore();
         }
     } catch (e) {
