@@ -56,6 +56,9 @@
   }
   #user-line{font-family:var(--mono);font-size:12px;color:#6b7280;}
   .head-right{display:flex;flex-direction:column;align-items:flex-end;gap:6px;}
+  .employee-picker{display:flex;align-items:center;gap:6px;}
+  .employee-picker label{font-size:11px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.05em;}
+  .employee-picker select{font-size:13px;padding:6px 8px;border:1px solid #b9b2a1;border-radius:6px;background:#fff;max-width:220px;}
   .nav-link{font-size:13px;font-weight:600;color:var(--accent);text-decoration:none;border:1px solid var(--line-strong);border-radius:6px;padding:6px 12px;background:#fff;white-space:nowrap;}
   .nav-link:hover{background:#f0eee7;}
 
@@ -250,6 +253,10 @@
     <div class="head-right">
       <a class="nav-link" href="./">&larr; Time Clock</a>
       <div id="user-line">Connecting…</div>
+      <div class="employee-picker" id="employee-picker" style="display:none;">
+        <label for="employee-select">Employee</label>
+        <select id="employee-select" onchange="handleEmployeeChange(this.value)"></select>
+      </div>
     </div>
   </header>
 
@@ -385,6 +392,10 @@
   import {
     getFirestore, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query, orderBy, onSnapshot, writeBatch
   } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+  import {
+    resolveAccess, ensureOwnerSetup, watchEmployees, displayName,
+    timeLogCollectionRef, reportStateRef, OWNER_EMPLOYEE_ID
+  } from "./timeclock-access.js";
 
   const appId = __app_id;
   const firebaseConfig = JSON.parse(__firebase_config);
@@ -396,6 +407,9 @@
   let selectedIds = new Set();
   let dirtyEdits = {};     // { logId: newType }
   let dirtyTimestamps = {}; // { logId: newIsoTimestamp }
+  let viewedEmployeeId = null;      // whose logs are on screen
+  let employees = [];
+  let employeeUnsubscribers = [];
 
   const TYPES = ['CLOCK_IN', 'CLOCK_OUT', 'BREAK_START', 'BREAK_END'];
   const TYPE_LABELS = {
@@ -408,7 +422,7 @@
   const CUTOFF = 'PERIOD_CUTOFF';
 
   function getReportCutoffRef() {
-    return doc(db, `artifacts/${appId}/public/data/state/report_cutoff`);
+    return reportStateRef(db, appId, viewedEmployeeId);
   }
 
   function isCurrentCutoff(log) {
@@ -417,7 +431,7 @@
   }
 
   function getTimeLogCollectionRef() {
-    return collection(db, `artifacts/${appId}/public/data/timeLogs`);
+    return timeLogCollectionRef(db, appId, viewedEmployeeId);
   }
 
   function showToast(message, type = 'info') {
@@ -431,17 +445,30 @@
     window.__toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3800);
   }
 
-  async function checkAuthorization(email) {
-    const normalizedEmail = email.toLowerCase();
-    const authRef = doc(db, `artifacts/${appId}/public/data/authorizedUsers/${normalizedEmail}`);
-    try {
-      const snap = await getDoc(authRef);
-      return snap.exists();
-    } catch (e) {
-      console.error('Authorization check failed:', e);
-      return false;
-    }
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   }
+
+  function renderEmployeePicker() {
+    const select = document.getElementById('employee-select');
+    select.innerHTML = employees.map((emp) =>
+      `<option value="${escapeHtml(emp.id)}">${escapeHtml(displayName(emp))}${emp.isOwner ? ' (me)' : ''}</option>`
+    ).join('');
+    select.value = viewedEmployeeId;
+    document.getElementById('employee-picker').style.display = 'flex';
+  }
+
+  window.handleEmployeeChange = function (employeeId) {
+    if (!employeeId || employeeId === viewedEmployeeId) return;
+    if (Object.keys(dirtyEdits).length || Object.keys(dirtyTimestamps).length) {
+      if (!confirm('You have unsaved changes. Switch employee and discard them?')) {
+        document.getElementById('employee-select').value = viewedEmployeeId;
+        return;
+      }
+    }
+    viewedEmployeeId = employeeId;
+    subscribeToLogs();
+  };
 
   window.handleSignIn = function () {
     const provider = new GoogleAuthProvider();
@@ -471,19 +498,30 @@
         return;
       }
 
-      const authorized = await checkAuthorization(user.email);
-      if (!authorized) {
-        auth.signOut();
+      // Only the owner (either owner account) can use this tool.
+      const access = await resolveAccess(db, appId, user.email);
+      if (!access || access.role !== 'owner') {
         loginPanel.style.display = 'block';
         appPanels.style.display = 'none';
         userLine.textContent = 'Access denied';
-        showToast(`${user.email} is not authorized for this tool.`, 'error');
+        showToast(`${user.email} can't use this tool. Ask the owner to fix time entries.`, 'error');
+        return;
+      }
+
+      try {
+        await ensureOwnerSetup(db, appId);
+      } catch (e) {
+        console.error('Owner setup failed:', e);
+        showToast('Could not finish copying existing time records: ' + e.message, 'error');
         return;
       }
 
       userLine.textContent = user.email;
       loginPanel.style.display = 'none';
       appPanels.style.display = 'block';
+      viewedEmployeeId = access.employeeId;
+      watchEmployees(db, appId, (list) => { employees = list; renderEmployeePicker(); },
+        (error) => console.error('Error loading employees:', error));
       subscribeToLogs();
     });
   }
@@ -498,7 +536,7 @@
     const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(allLogs, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute("href", dataStr);
-    downloadAnchor.setAttribute("download", `timelog_backup_${new Date().toISOString().slice(0, 10)}.json`);
+    downloadAnchor.setAttribute("download", `timelog_backup_${String(viewedEmployeeId).split('@')[0]}_${new Date().toISOString().slice(0, 10)}.json`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
@@ -526,7 +564,7 @@
     const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows].join("\n");
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute("href", encodeURI(csvContent));
-    downloadAnchor.setAttribute("download", `timelog_backup_${new Date().toISOString().slice(0, 10)}.csv`);
+    downloadAnchor.setAttribute("download", `timelog_backup_${String(viewedEmployeeId).split('@')[0]}_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
@@ -628,14 +666,15 @@
       : 'No recorded time yet';
   }
 
-  function subscribeToReportCutoff() {
-    onSnapshot(getReportCutoffRef(), (snap) => {
+  function subscribeToReportCutoff(employeeAtStart) {
+    employeeUnsubscribers.push(onSnapshot(getReportCutoffRef(), (snap) => {
+      if (viewedEmployeeId !== employeeAtStart) return;
       const data = snap.exists() ? snap.data() : {};
       reportCutoffIso = data.lastReportTimestamp || null;
       applySavedCustomSince(data.customSinceTimestamp);
       renderTotals();
       if (allLogs.length) renderTable();
-    }, (error) => console.error('Report cutoff subscription error:', error));
+    }, (error) => console.error('Report cutoff subscription error:', error)));
   }
 
   // The "Since a date I choose" point is saved in the shared database (on the
@@ -652,6 +691,10 @@
   function applySavedCustomSince(iso) {
     const input = document.getElementById('custom-since');
     if (document.activeElement === input) return; // don't fight the person typing
+    if (iso === undefined && viewedEmployeeId !== OWNER_EMPLOYEE_ID) {
+      input.value = '';
+      return;
+    }
     if (iso === undefined) {
       // Nothing saved in the database yet: fall back to this browser's copy once
       // and move it into the database so other devices get it too.
@@ -689,9 +732,21 @@
   // --- END TIME TOTALS ---
 
   function subscribeToLogs() {
-    subscribeToReportCutoff();
+    employeeUnsubscribers.forEach((unsub) => { try { unsub(); } catch (e) {} });
+    employeeUnsubscribers = [];
+    allLogs = [];
+    reportCutoffIso = null;
+    selectedIds = new Set();
+    dirtyEdits = {};
+    dirtyTimestamps = {};
+    document.getElementById('custom-since').value = '';
+    document.getElementById('log-table-body').innerHTML = '<tr><td colspan="6" class="loading-row">Loading…</td></tr>';
+    if (typeof updateBulkBar === 'function') updateBulkBar();
+    const employeeAtStart = viewedEmployeeId;
+    subscribeToReportCutoff(employeeAtStart);
     const logsQuery = query(getTimeLogCollectionRef(), orderBy('timestamp', 'desc'));
-    onSnapshot(logsQuery, (snapshot) => {
+    employeeUnsubscribers.push(onSnapshot(logsQuery, (snapshot) => {
+      if (viewedEmployeeId !== employeeAtStart) return;
       allLogs = [];
       snapshot.forEach((d) => allLogs.push({ id: d.id, ...d.data() }));
       renderTable();
@@ -700,7 +755,7 @@
       console.error('Log subscription error:', error);
       document.getElementById('log-table-body').innerHTML =
         `<tr><td colspan="6" class="loading-row">Error loading logs: ${error.message}</td></tr>`;
-    });
+    }));
   }
 
   function getFilteredLogs() {
@@ -884,7 +939,7 @@
     }
 
     try {
-      const logRef = doc(db, `artifacts/${appId}/public/data/timeLogs`, logId);
+      const logRef = doc(getTimeLogCollectionRef(), logId);
       if (isCurrentCutoffRow && updates.timestamp) {
         // Keep the live report cutoff in step with its log entry
         const batch = writeBatch(db);
@@ -922,7 +977,7 @@
     buttonEl.disabled = true;
     buttonEl.textContent = 'Deleting…';
     try {
-      const logRef = doc(db, `artifacts/${appId}/public/data/timeLogs`, logId);
+      const logRef = doc(getTimeLogCollectionRef(), logId);
       await deleteDoc(logRef);
       selectedIds.delete(logId);
       delete dirtyEdits[logId];
@@ -1016,7 +1071,7 @@
     try {
       const batch = writeBatch(db);
       ids.forEach((id) => {
-        const ref = doc(db, `artifacts/${appId}/public/data/timeLogs`, id);
+        const ref = doc(getTimeLogCollectionRef(), id);
         batch.update(ref, { type: newType });
       });
       await batch.commit();
@@ -1038,7 +1093,7 @@
     try {
       const batch = writeBatch(db);
       ids.forEach((id) => {
-        const ref = doc(db, `artifacts/${appId}/public/data/timeLogs`, id);
+        const ref = doc(getTimeLogCollectionRef(), id);
         batch.delete(ref);
       });
       await batch.commit();

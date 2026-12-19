@@ -27,6 +27,11 @@
          #user-id-display{font-family:var(--mono);font-size:12px;color:var(--muted);}
          .nav-link{font-size:13px;font-weight:600;color:var(--accent);text-decoration:none;border:1px solid var(--line-strong);border-radius:6px;padding:6px 12px;background:#fff;white-space:nowrap;}
          .nav-link:hover{background:#f0eee7;}
+         .employee-picker{display:flex;align-items:center;gap:6px;}
+         .employee-picker label{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;}
+         .employee-picker select{font-family:var(--sans);font-size:13px;padding:6px 8px;border:1px solid var(--line-strong);border-radius:6px;background:#fff;color:var(--ink);max-width:220px;}
+         .btn-small{padding:6px 10px;font-size:12px;}
+         .viewing-banner{background:var(--break-bg);color:var(--break);border:1px solid #e3c7b2;border-radius:8px;padding:10px 14px;font-size:14px;font-weight:600;margin-bottom:18px;}
 
          /* Panels */
          .panel{background:#fff;border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:18px;}
@@ -138,10 +143,17 @@
                <div class="tag">FBC Clinton · Time &amp; Tasks</div>
             </div>
             <div class="head-right">
-               <a class="nav-link" href="log-recategorizer.html">Log Recategorizer &rarr;</a>
+               <a class="nav-link owner-only hidden" href="log-recategorizer.html">Log Recategorizer &rarr;</a>
                <span id="user-id-display" class="loading-text loading-shimmer rounded">Initializing user...</span>
+               <div id="employee-picker" class="employee-picker owner-only hidden">
+                  <label for="employee-select">Employee</label>
+                  <select id="employee-select" onchange="handleEmployeeChange(this.value)"></select>
+                  <button type="button" class="btn-ghost btn-small" onclick="handleAddEmployee()" title="Add an employee or change a name">Add / rename</button>
+               </div>
             </div>
          </header>
+
+         <div id="viewing-banner" class="viewing-banner hidden no-print"></div>
 
          <div id="login-container" class="panel login-panel hidden no-print">
             <p>Sign in with your authorized Google account to use the time clock.</p>
@@ -170,8 +182,8 @@
                <div class="field-label" style="color:#b8cbd4;">Work time</div>
                <div id="total-work-time" class="big-time loading-text loading-shimmer rounded">00:00:00</div>
                <div class="period-sub"><span>Break time</span><span id="total-break-time" class="loading-text loading-shimmer rounded">00:00:00</span></div>
-               <p id="report-since" class="period-since">Since <span id="last-reported-date" class="loading-text loading-shimmer rounded">Loading date...</span> · <a href="log-recategorizer.html">change cutoff</a></p>
-               <button id="mark-reported-btn" onclick="handleMarkReported()" class="btn-report" disabled>Mark All as Reported</button>
+               <p id="report-since" class="period-since">Since <span id="last-reported-date" class="loading-text loading-shimmer rounded">Loading date...</span><span class="owner-only hidden"> · <a href="log-recategorizer.html">change cutoff</a></span></p>
+               <button id="mark-reported-btn" onclick="handleMarkReported()" class="btn-report owner-only hidden" disabled>Mark All as Reported</button>
             </div>
          </div>
 
@@ -208,8 +220,8 @@
          <div id="log-report-container" class="panel">
             <h2 class="panel-title no-print"><span id="log-view-title">Time Log Segments (For Reporting)</span></h2>
             <div class="log-toolbar no-print">
-               <button id="manage-logs-btn" onclick="handleLogViewToggle()" class="btn-ghost" style="height:40px;" title="Edit or delete individual event logs">Manage Log Events</button>
-               <button id="download-csv-btn" onclick="syncRawLogsToSheet()" class="icon-btn" title="Sync full log history to the sheet">
+               <button id="manage-logs-btn" onclick="handleLogViewToggle()" class="btn-ghost owner-only hidden" style="height:40px;" title="Edit or delete individual event logs">Manage Log Events</button>
+               <button id="download-csv-btn" onclick="syncRawLogsToSheet()" class="icon-btn owner-only hidden" title="Sync full log history to the sheet">
                   <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                </button>
                <span class="spacer"></span>
@@ -289,10 +301,27 @@ import {
     browserLocalPersistence 
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
 import { getFirestore, doc, setDoc, onSnapshot, collection, addDoc, updateDoc, deleteDoc, query, orderBy, getDocs, getDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+import {
+    resolveAccess, ensureOwnerSetup, watchEmployees, saveEmployee, displayName,
+    timeLogCollectionRef, clockStateRef, reportStateRef, employeeDocRef, OWNER_EMPLOYEE_ID
+} from "./timeclock-access.js";
          // --- State and Constants ---
          let db;
          let auth;
          let userId = null;
+         let access = null;              // { role: 'owner' | 'employee', employeeId }
+         let viewedEmployeeId = null;    // whose time is on screen
+         let employees = [];             // owner only: [{ id, name, email, isOwner }]
+         let employeeUnsubscribers = []; // listeners for the employee on screen
+         let tasksListenerStarted = false;
+         const isOwner = () => access && access.role === 'owner';
+         const isViewingSomeoneElse = () => access && viewedEmployeeId && viewedEmployeeId !== access.employeeId;
+         function viewedEmployeeName() {
+             const emp = employees.find(e => e.id === viewedEmployeeId);
+             if (emp) return displayName(emp);
+             if (viewedEmployeeId === OWNER_EMPLOYEE_ID) return 'Rosemary E. Pyles';
+             return viewedEmployeeId || '';
+         }
          const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
          const firebaseConfig = JSON.parse(__firebase_config);
          
@@ -862,7 +891,7 @@ window.handleSaveTaskEdit = async function(taskId) {
              
              printHeaderContainer.innerHTML = `
                  <h1 class="text-xl font-bold mb-1">Time Log Report (${startDateFormatted} - ${endDateFormatted})</h1>
-                 <p class="text-sm">Rosemary E. Pyles</p>
+                 <p class="text-sm">${escapeHtml(viewedEmployeeName())}</p>
                  <p class="text-sm font-bold mt-2">TOTAL WORKED: ${netWorkTimeFormatted}</p>
                  <p class="text-xs">Reported Since: ${lastReportedDateEl.textContent}</p>
              `;
@@ -965,6 +994,7 @@ window.handleSaveTaskEdit = async function(taskId) {
          // --- Log Management Handlers ---
          
          window.handleLogViewToggle = function() {
+             if (!isOwner()) return;
              isManagingLogs = !isManagingLogs;
              renderMainLogView();
          }
@@ -1049,21 +1079,20 @@ window.handleSaveTaskEdit = async function(taskId) {
     }
 }
          
-         // --- Firestore Path Functions (ALL PUBLIC/SHARED) ---
-         
+         // --- Firestore Path Functions ---
+         // Time logs, clock status and report cutoff belong to the employee on screen.
+         // Tasks stay shared.
+
          function getReportStateRef() {
-             const docPath = `artifacts/${appId}/public/data/state/report_cutoff`;
-             return doc(db, docPath);
+             return reportStateRef(db, appId, viewedEmployeeId);
          }
-         
+
          function getTimeLogCollectionRef() {
-             const collectionPath = `artifacts/${appId}/public/data/timeLogs`;
-             return collection(db, collectionPath);
+             return timeLogCollectionRef(db, appId, viewedEmployeeId);
          }
-         
+
          function getClockStateRef() {
-             const docPath = `artifacts/${appId}/public/data/state/clock_status`;
-             return doc(db, docPath);
+             return clockStateRef(db, appId, viewedEmployeeId);
          }
          
          function getPublicTasksCollectionRef() {
@@ -1151,61 +1180,94 @@ window.handleSaveTaskEdit = async function(taskId) {
          /**
           * Loads and listens for all real-time state changes from Firestore.
           */
+         function recomputeReport() {
+             if (!logsLoaded) return;
+             currentReportData = calculateReportData(rawLogEvents, currentState.lastReportTimestamp);
+             renderMainLogView();
+         }
+
+         let logsLoaded = false;
+
+         /**
+          * Starts the shared task listener once, and the per-employee listeners
+          * (clock, report cutoff, time logs) for whoever is on screen.
+          */
          function loadStateFromFirestore() {
-             if (!db || !userId) {
-                 console.error("Database or User ID is not initialized.");
+             if (!db || !userId || !viewedEmployeeId) {
+                 console.error("Database, user or employee is not initialized.");
                  return;
              }
+
+             // Stop listening to the previous employee and clear their numbers off screen.
+             employeeUnsubscribers.forEach(unsub => { try { unsub(); } catch (e) {} });
+             employeeUnsubscribers = [];
+             logsLoaded = false;
+             rawLogEvents = [];
+             currentState.isClockedIn = false;
+             currentState.isUserOnBreak = false;
+             currentState.lastReportTimestamp = null;
+             isManagingLogs = false;
+             logHistoryListEl.innerHTML = '<p class="text-center py-4 text-gray-500">Loading time logs...</p>';
+             printReportBtn.disabled = true;
+             markReportedBtn.disabled = true;
+             const employeeAtStart = viewedEmployeeId;
+             const stillCurrent = () => viewedEmployeeId === employeeAtStart;
              
-             // 1. Listen to the SHARED Clock/Break status
+             // 1. This employee's clock/break status
              const clockRef = getClockStateRef();
-             onSnapshot(clockRef, async (docSnapshot) => {
+             employeeUnsubscribers.push(onSnapshot(clockRef, async (docSnapshot) => {
+                 if (!stillCurrent()) return;
                  if (docSnapshot.exists()) {
-                     const sharedData = docSnapshot.data();
-                     currentState.isClockedIn = sharedData.isClockedIn || false;
-                     currentState.isUserOnBreak = sharedData.isUserOnBreak || false;
+                     const data = docSnapshot.data();
+                     currentState.isClockedIn = data.isClockedIn || false;
+                     currentState.isUserOnBreak = data.isUserOnBreak || false;
                  } else {
                      await setDoc(clockRef, { isClockedIn: false, isUserOnBreak: false });
                  }
-                 renderStatus(); 
+                 renderStatus();
+                 recomputeReport();
              }, (error) => {
                  console.error("Error setting up clock listener:", error);
-             });
+             }));
          
-             // 2. Listen to the SHARED Report Cutoff Timestamp
-             const reportStateRef = getReportStateRef();
-             onSnapshot(reportStateRef, async (docSnapshot) => {
+             // 2. This employee's report cutoff
+             const reportCutoffRef = getReportStateRef();
+             employeeUnsubscribers.push(onSnapshot(reportCutoffRef, async (docSnapshot) => {
+                 if (!stillCurrent()) return;
                  if (docSnapshot.exists()) {
-                     const reportData = docSnapshot.data();
-                     currentState.lastReportTimestamp = reportData.lastReportTimestamp || null; 
-                 } else {
-                     await setDoc(reportStateRef, { lastReportTimestamp: null });
+                     currentState.lastReportTimestamp = docSnapshot.data().lastReportTimestamp || null;
+                 } else if (isOwner()) {
+                     await setDoc(reportCutoffRef, { lastReportTimestamp: null });
                  }
-                 // When timestamp updates, the logs listener (4) will re-run automatically.
+                 recomputeReport();
              }, (error) => {
                  console.error("Error setting up report state listener:", error);
-             });
+             }));
          
-             // 3. Listen to the SHARED Tasks
-             const publicTasksRef = getPublicTasksCollectionRef();
-             onSnapshot(query(publicTasksRef, orderBy("createdAt", "desc")), (querySnapshot) => {
-                 taskLoadingEl.textContent = '';
-                 taskLoadingEl.classList.add('hidden');
-                 
-                 const publicTasks = [];
-                 querySnapshot.forEach(doc => {
-                     publicTasks.push({ id: doc.id, ...doc.data() });
+             // 3. Shared tasks (started once, not per employee)
+             if (!tasksListenerStarted) {
+                 tasksListenerStarted = true;
+                 const publicTasksRef = getPublicTasksCollectionRef();
+                 onSnapshot(query(publicTasksRef, orderBy("createdAt", "desc")), (querySnapshot) => {
+                     taskLoadingEl.textContent = '';
+                     taskLoadingEl.classList.add('hidden');
+                     
+                     const publicTasks = [];
+                     querySnapshot.forEach(doc => {
+                         publicTasks.push({ id: doc.id, ...doc.data() });
+                     });
+                     currentState.tasks = publicTasks;
+                     renderTasks();
+                 }, (error) => {
+                     console.error("Error setting up public task listener:", error);
+                     taskLoadingEl.textContent = 'Error loading shared tasks.';
                  });
-                 currentState.tasks = publicTasks;
-                 renderTasks();
-             }, (error) => {
-                 console.error("Error setting up public task listener:", error);
-                 taskLoadingEl.textContent = 'Error loading shared tasks.';
-             });
+             }
              
-             // 4. Listen to the SHARED Time Logs (FULL HISTORY)
+             // 4. This employee's time logs (full history)
              const logsQuery = query(getTimeLogCollectionRef(), orderBy("timestamp", "desc"));
-             onSnapshot(logsQuery, (querySnapshot) => {
+             employeeUnsubscribers.push(onSnapshot(logsQuery, (querySnapshot) => {
+                 if (!stillCurrent()) return;
                  historyLoadingEl.textContent = '';
                  historyLoadingEl.classList.add('hidden');
                  printReportBtn.disabled = false;
@@ -1213,23 +1275,15 @@ window.handleSaveTaskEdit = async function(taskId) {
                  
                  const allLogs = [];
                  querySnapshot.forEach(doc => {
-                     // CRITICAL CHANGE: Capture the document ID
                      allLogs.push({ id: doc.id, ...doc.data() }); 
                  });
-                 rawLogEvents = allLogs; // Store the raw events with IDs
-                 
-                 // Calculate time segments and totals based on current cutoff date
-                 // Note: calculateReportData sorts the logs internally by ascending timestamp
-                 const report = calculateReportData(allLogs, currentState.lastReportTimestamp);
-                 currentReportData = report; // Store the new calculated report data
-                 
-                 // Render the currently selected view (Segments or Raw Events)
-                 renderMainLogView();
-         
+                 rawLogEvents = allLogs;
+                 logsLoaded = true;
+                 recomputeReport();
              }, (error) => {
                  console.error("Error setting up time log listener:", error);
-                 historyLoadingEl.textContent = 'Error loading session history.';
-             });
+                 logHistoryListEl.innerHTML = '<p class="text-center py-4 text-red-600">Error loading time logs.</p>';
+             }));
          }
          
          async function saveSharedClockState() {
@@ -1307,8 +1361,14 @@ window.toggleTaskCompletion = async function(taskId, isCurrentlyCompleted) {
          
          // --- Event Handlers ---
          
+         function confirmActingForSomeoneElse(action) {
+             if (!isViewingSomeoneElse()) return true;
+             return confirm(`You are viewing ${viewedEmployeeName()}. ${action} for ${viewedEmployeeName()}, not for you?`);
+         }
+
          window.handleClockToggle = async function() {
              const newState = !currentState.isClockedIn;
+             if (!confirmActingForSomeoneElse(newState ? 'Clock IN' : 'Clock OUT')) return;
              
              if (currentState.isClockedIn && currentState.isUserOnBreak) {
                  // If clocking out while on break, log break end and clock out
@@ -1338,6 +1398,7 @@ window.toggleTaskCompletion = async function(taskId, isCurrentlyCompleted) {
              
              const newState = !currentState.isUserOnBreak;
              const eventType = newState ? 'BREAK_START' : 'BREAK_END';
+             if (!confirmActingForSomeoneElse(newState ? 'Start a break' : 'End the break')) return;
              
              await logTimeEvent(eventType);
              currentState.isUserOnBreak = newState;
@@ -1519,7 +1580,7 @@ window.handlePrintReport = function() {
     if (printHeader) {
         printHeader.innerHTML = `
             <h1 class="text-xl font-bold mb-1">ARCHIVED Time Log Report</h1>
-            <p class="text-sm">Rosemary E. Pyles</p>
+            <p class="text-sm">${escapeHtml(viewedEmployeeName())}</p>
             <p class="text-sm font-bold mt-2">TOTAL WORKED: ${msToHours(priorReportData.totalWorkTimeMs - priorReportData.totalBreakTimeMs)}</p>
             <p class="text-xs">Period Range: ${new Date(priorCutoffMs).toLocaleDateString()} to ${new Date(targetCutoffMs).toLocaleDateString()}</p>
         `;
@@ -1535,10 +1596,10 @@ window.handlePrintReport = function() {
 };
          
 window.handleMarkReported = async function() {
-    if (!db || !userId) return;
+    if (!db || !userId || !isOwner()) return;
 
     // --- SAFETY MECHANISM ---
-    const confirmation = prompt("To confirm reporting and clearing these hours, please type 'REPORT' in the box below:");
+    const confirmation = prompt(`To confirm reporting and clearing ${viewedEmployeeName()}'s hours, please type 'REPORT' in the box below:`);
     
     if (confirmation !== "REPORT") {
         if (confirmation !== null) { // User typed something else
@@ -1551,9 +1612,9 @@ window.handleMarkReported = async function() {
     const now = new Date().toISOString();
     try {
         sendReportDataToServer(currentReportData, now);
-        const reportStateRef = getReportStateRef();
+        const reportCutoffRef = getReportStateRef();
 
-        await updateDoc(reportStateRef, {
+        await updateDoc(reportCutoffRef, {
             lastReportTimestamp: now
         });
         await recordPeriodCutoff(now, 'Marked as reported');
@@ -1601,16 +1662,40 @@ async function initializeFirebaseAndAuth() {
                     return; // Exit function and fall to the !user logic
                 }
                 
-                // 🟢 AUTHORIZATION CHECK
-                const isAuthorized = await checkAuthorization(userEmail);
+                // 🟢 AUTHORIZATION CHECK (time clock list: owners + employees)
+                access = await resolveAccess(db, appId, userEmail);
                 
-                if (isAuthorized) {
-                    // User is authenticated AND authorized: proceed to load the app
+                if (access) {
                     document.getElementById('login-container').classList.add('hidden'); // Hide login prompt
 
                     userId = user.uid; // Keep tracking UID
                     userIdDisplayEl.textContent = userEmail; // Display email for better user context
                     userIdDisplayEl.classList.remove('loading-text', 'loading-shimmer', 'text-red-500');
+                    viewedEmployeeId = access.employeeId;
+                    applyRoleUI();
+
+                    if (isOwner()) {
+                        try {
+                            const result = await ensureOwnerSetup(db, appId);
+                            if (result.migrated) {
+                                showMessage("Time Records Moved", `Your ${result.count} existing time log entries were copied into your own record. The originals were kept as a backup.`, false);
+                            }
+                        } catch (e) {
+                            console.error("Owner setup failed:", e);
+                            showMessage("Setup Problem", `Could not finish copying your existing time records: ${e.message}`, true);
+                            return;
+                        }
+                        watchEmployees(db, appId, (list) => {
+                            employees = list;
+                            renderEmployeePicker();
+                        }, (error) => console.error("Error loading employees:", error));
+                    } else {
+                        // Employees: load their own name for printed reports.
+                        try {
+                            const mine = await getDoc(employeeDocRef(db, appId, access.employeeId));
+                            if (mine.exists()) employees = [{ id: mine.id, ...mine.data() }];
+                        } catch (e) { console.error("Could not load employee name:", e); }
+                    }
                     
                     // Enable all functional controls
                     clockToggleBtn.disabled = false;
@@ -1620,7 +1705,8 @@ async function initializeFirebaseAndAuth() {
                     markReportedBtn.disabled = false;
                     manageLogsBtn.disabled = false;
                     
-                    // Load real-time data for the authenticated user
+                    // Load real-time data for the person on screen
+                    updateViewingBanner();
                     loadStateFromFirestore(); 
 
                 } else {
@@ -1703,34 +1789,70 @@ window.handleGoogleSignIn = function() {
     });
 }
 
-/**
- * Checks if the signed-in user's email exists in the Firestore authorizedUsers collection.
- * This function requires a single, valid document to exist with the user's email as the ID.
- * @param {string} email - The user's authenticated email address.
- * @returns {Promise<boolean>} True if authorized, false otherwise.
- */
-async function checkAuthorization(email) {
-    if (!db) return false;
+// =============================================
+// EMPLOYEES (owner picks whose time to view and fix)
+// =============================================
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
 
-    // Normalize email to lowercase (as done in the database)
-    const normalizedEmail = email.toLowerCase();
-    
-    // Path: artifacts/{appId}/public/data/authorizedUsers/{email}
-    const authDocPath = `artifacts/${appId}/public/data/authorizedUsers/${normalizedEmail}`;
-    const authRef = doc(db, authDocPath);
-    
-    try {
-        // Fetch the single document
-        const docSnap = await getDoc(authRef); 
-        
-        // Authorization is granted if the document exists
-        return docSnap.exists();
-    } catch (e) {
-        console.error("Error checking authorization:", e);
-        // Fail safe: If there's a database error, assume not authorized
-        return false; 
+function applyRoleUI() {
+    document.querySelectorAll('.owner-only').forEach(el => el.classList.toggle('hidden', !isOwner()));
+}
+
+function renderEmployeePicker() {
+    const select = document.getElementById('employee-select');
+    if (!select) return;
+    select.innerHTML = employees.map(emp =>
+        `<option value="${escapeHtml(emp.id)}">${escapeHtml(displayName(emp))}${emp.isOwner ? ' (me)' : ''}</option>`
+    ).join('');
+    if (!employees.some(emp => emp.id === viewedEmployeeId)) {
+        const opt = document.createElement('option');
+        opt.value = viewedEmployeeId;
+        opt.textContent = viewedEmployeeName();
+        select.prepend(opt);
+    }
+    select.value = viewedEmployeeId;
+    updateViewingBanner();
+}
+
+function updateViewingBanner() {
+    const banner = document.getElementById('viewing-banner');
+    if (isViewingSomeoneElse()) {
+        banner.textContent = `Viewing ${viewedEmployeeName()}'s time. Clocking in or out, breaks, edits and reporting here change their record, not yours.`;
+        banner.classList.remove('hidden');
+    } else {
+        banner.classList.add('hidden');
     }
 }
+
+window.handleEmployeeChange = function(employeeId) {
+    if (!isOwner() || !employeeId || employeeId === viewedEmployeeId) return;
+    viewedEmployeeId = employeeId;
+    updateViewingBanner();
+    loadStateFromFirestore();
+};
+
+window.handleAddEmployee = async function() {
+    if (!isOwner()) return;
+    const email = prompt("Google account (email) the employee signs in with.\nTo rename someone, enter their existing email:");
+    if (email === null || !email.trim()) return;
+    const existing = employees.find(emp => emp.email === email.trim().toLowerCase() || emp.id === email.trim().toLowerCase());
+    const name = prompt("Name to show on reports:", existing ? displayName(existing) : "");
+    if (name === null) return;
+    try {
+        const employeeId = await saveEmployee(db, appId, email, name.trim());
+        showMessage("Employee Saved", `${name.trim() || email.trim()} can now sign in to the time clock with ${email.trim().toLowerCase()}.`, false);
+        if (employeeId !== viewedEmployeeId && !existing) {
+            viewedEmployeeId = employeeId;
+            updateViewingBanner();
+            loadStateFromFirestore();
+        }
+    } catch (e) {
+        console.error("Error saving employee:", e);
+        showMessage("Save Error", `Could not save the employee: ${e.message}`, true);
+    }
+};
 
 /**
  * Fetches ALL raw log events from Firestore, serializes them into a JSON string,
