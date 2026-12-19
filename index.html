@@ -143,7 +143,7 @@
                <div class="tag">FBC Clinton · Time &amp; Tasks</div>
             </div>
             <div class="head-right">
-               <a class="nav-link owner-only hidden" href="log-recategorizer.html">Log Recategorizer &rarr;</a>
+               <a class="nav-link" href="log-recategorizer.html">Log Recategorizer &rarr;</a>
                <span id="user-id-display" class="loading-text loading-shimmer rounded">Initializing user...</span>
                <div id="employee-picker" class="employee-picker owner-only hidden">
                   <label for="employee-select">Employee</label>
@@ -182,7 +182,7 @@
                <div class="field-label" style="color:#b8cbd4;">Work time</div>
                <div id="total-work-time" class="big-time loading-text loading-shimmer rounded">00:00:00</div>
                <div class="period-sub"><span>Break time</span><span id="total-break-time" class="loading-text loading-shimmer rounded">00:00:00</span></div>
-               <p id="report-since" class="period-since">Since <span id="last-reported-date" class="loading-text loading-shimmer rounded">Loading date...</span><span class="owner-only hidden"> · <a href="log-recategorizer.html">change cutoff</a></span></p>
+               <p id="report-since" class="period-since">Since <span id="last-reported-date" class="loading-text loading-shimmer rounded">Loading date...</span><span> · <a href="log-recategorizer.html">change cutoff</a></span></p>
                <button id="mark-reported-btn" onclick="handleMarkReported()" class="btn-report owner-only hidden" disabled>Mark All as Reported</button>
             </div>
          </div>
@@ -220,7 +220,7 @@
          <div id="log-report-container" class="panel">
             <h2 class="panel-title no-print"><span id="log-view-title">Time Log Segments (For Reporting)</span></h2>
             <div class="log-toolbar no-print">
-               <button id="manage-logs-btn" onclick="handleLogViewToggle()" class="btn-ghost owner-only hidden" style="height:40px;" title="Edit or delete individual event logs">Manage Log Events</button>
+               <button id="manage-logs-btn" onclick="handleLogViewToggle()" class="btn-ghost" style="height:40px;" title="Edit or delete individual event logs">Manage Log Events</button>
                <button id="download-csv-btn" onclick="syncRawLogsToSheet()" class="icon-btn owner-only hidden" title="Sync full log history to the sheet">
                   <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                </button>
@@ -994,7 +994,6 @@ window.handleSaveTaskEdit = async function(taskId) {
          // --- Log Management Handlers ---
          
          window.handleLogViewToggle = function() {
-             if (!isOwner()) return;
              isManagingLogs = !isManagingLogs;
              renderMainLogView();
          }
@@ -1236,7 +1235,7 @@ window.handleSaveTaskEdit = async function(taskId) {
                  if (!stillCurrent()) return;
                  if (docSnapshot.exists()) {
                      currentState.lastReportTimestamp = docSnapshot.data().lastReportTimestamp || null;
-                 } else if (isOwner()) {
+                 } else {
                      await setDoc(reportCutoffRef, { lastReportTimestamp: null });
                  }
                  recomputeReport();

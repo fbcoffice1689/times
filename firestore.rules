@@ -36,9 +36,8 @@ allow write: if false;
 // --- 5. TIME CLOCK: one record per employee ---
 // Separate from public/data (which the visits app also uses), so sections 1-3 don't apply here.
 // Owners: both owner accounts can see and fix everyone's time and manage employees.
-// Employees: listed in timeclock/config/users/{email}; they can see their own time,
-// add clock/break entries and change their own clock status, but not edit or delete
-// entries or change their report period.
+// Employees: listed in timeclock/config/users/{email}; they can see and fix their own
+// time (clock, logs, report cutoff) and nobody else's.
 match /artifacts/{appId}/timeclock/config {
   function signedIn() {
     return request.auth != null
@@ -67,13 +66,11 @@ match /artifacts/{appId}/timeclock/config {
     allow write: if isOwner();
 
     match /timeLogs/{logId} {
-      allow read, create: if canSee(employeeId);
-      allow update, delete: if isOwner();
+      allow read, write: if canSee(employeeId);
     }
 
     match /state/{stateId} {
-      allow read: if canSee(employeeId);
-      allow write: if isOwner() || (isEmployee(employeeId) && stateId == 'clock_status');
+      allow read, write: if canSee(employeeId);
     }
   }
 }

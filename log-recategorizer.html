@@ -498,9 +498,9 @@
         return;
       }
 
-      // Only the owner (either owner account) can use this tool.
+      // The owner sees everyone (with an employee picker); an employee sees only their own time.
       const access = await resolveAccess(db, appId, user.email);
-      if (!access || access.role !== 'owner') {
+      if (!access) {
         loginPanel.style.display = 'block';
         appPanels.style.display = 'none';
         userLine.textContent = 'Access denied';
@@ -508,20 +508,24 @@
         return;
       }
 
-      try {
-        await ensureOwnerSetup(db, appId);
-      } catch (e) {
-        console.error('Owner setup failed:', e);
-        showToast('Could not finish copying existing time records: ' + e.message, 'error');
-        return;
+      if (access.role === 'owner') {
+        try {
+          await ensureOwnerSetup(db, appId);
+        } catch (e) {
+          console.error('Owner setup failed:', e);
+          showToast('Could not finish copying existing time records: ' + e.message, 'error');
+          return;
+        }
       }
 
       userLine.textContent = user.email;
       loginPanel.style.display = 'none';
       appPanels.style.display = 'block';
       viewedEmployeeId = access.employeeId;
-      watchEmployees(db, appId, (list) => { employees = list; renderEmployeePicker(); },
-        (error) => console.error('Error loading employees:', error));
+      if (access.role === 'owner') {
+        watchEmployees(db, appId, (list) => { employees = list; renderEmployeePicker(); },
+          (error) => console.error('Error loading employees:', error));
+      }
       subscribeToLogs();
     });
   }
