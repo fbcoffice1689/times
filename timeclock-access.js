@@ -42,20 +42,21 @@ export function reportStateRef(db, appId, employeeId) {
 
 /**
  * Works out who the signed-in person is for the time clock.
- * Returns { role: 'owner' | 'employee', employeeId, canView } or null if they have no access.
- * canView lists other employees whose time this person may see and print (view only).
+ * Returns { role: 'owner' | 'employee', employeeId, canViewOthers } or null if they have no access.
+ * canViewOthers: this person may see and print everyone else's time (view only).
  */
 export async function resolveAccess(db, appId, email) {
   const normalized = (email || '').toLowerCase();
   if (!normalized) return null;
   if (OWNER_EMAILS.includes(normalized)) {
-    return { role: 'owner', employeeId: OWNER_EMPLOYEE_ID, canView: [] };
+    return { role: 'owner', employeeId: OWNER_EMPLOYEE_ID, canViewOthers: true };
   }
   try {
     const snap = await getDoc(doc(db, `${tcRoot(appId)}/users/${normalized}`));
     if (snap.exists() && snap.data().employeeId) {
-      const canView = Array.isArray(snap.data().canView) ? snap.data().canView : [];
-      return { role: 'employee', employeeId: snap.data().employeeId, canView };
+      const data = snap.data();
+      const canViewOthers = data.canViewOthers === true;
+      return { role: 'employee', employeeId: data.employeeId, canViewOthers };
     }
   } catch (e) {
     console.error('Time clock access check failed:', e);
@@ -133,10 +134,10 @@ export function watchEmployees(db, appId, callback, onError) {
 
 /**
  * Owner only. Adds (or renames) an employee who signs in with the given Google account.
- * canViewOwner: true/false lets them see and print the owner's time (view only);
+ * canViewOthers: true/false lets them see and print everyone else's time (view only);
  * leave undefined to keep the current setting.
  */
-export async function saveEmployee(db, appId, email, name, canViewOwner) {
+export async function saveEmployee(db, appId, email, name, canViewOthers) {
   const normalized = (email || '').trim().toLowerCase();
   if (!normalized || !normalized.includes('@')) throw new Error('Enter a valid email address.');
   if (OWNER_EMAILS.includes(normalized)) {
@@ -148,7 +149,10 @@ export async function saveEmployee(db, appId, email, name, canViewOwner) {
   const [clockSnap, reportSnap] = await Promise.all([getDoc(clockRef), getDoc(reportRef)]);
   const batch = writeBatch(db);
   const userFields = { role: 'employee', employeeId: normalized };
-  if (typeof canViewOwner === 'boolean') userFields.canView = canViewOwner ? [OWNER_EMPLOYEE_ID] : [];
+  if (typeof canViewOthers === 'boolean') {
+    userFields.canViewOthers = canViewOthers;
+    userFields.canView = deleteField(); // replaced by canViewOthers
+  }
   batch.set(doc(db, `${tcRoot(appId)}/users/${normalized}`), userFields, { merge: true });
   // Re-adding someone who was removed gives them access again.
   batch.set(employeeDocRef(db, appId, normalized), { name: name || '', email: normalized, isOwner: false, removedAt: deleteField() }, { merge: true });
@@ -171,7 +175,7 @@ export async function removeEmployee(db, appId, employeeId) {
   await batch.commit();
 }
 
-/** Owner only. Reads an employee's sign-in settings (e.g. canView). */
+/** Owner only. Reads an employee's sign-in settings (e.g. canViewOthers). */
 export async function getEmployeeUser(db, appId, email) {
   const snap = await getDoc(doc(db, `${tcRoot(appId)}/users/${(email || '').trim().toLowerCase()}`));
   return snap.exists() ? snap.data() : null;

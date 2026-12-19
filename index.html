@@ -31,6 +31,14 @@
          .employee-picker label{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;}
          .employee-picker select{font-family:var(--sans);font-size:13px;padding:6px 8px;border:1px solid var(--line-strong);border-radius:6px;background:#fff;color:var(--ink);max-width:220px;}
          .btn-small{padding:6px 10px;font-size:12px;}
+         .manage-section{border-top:1px solid var(--line);padding-top:14px;margin-top:14px;}
+         .manage-section h4{font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);font-weight:700;margin:0 0 10px;}
+         .manage-row{margin-bottom:10px;}
+         .check-row{display:flex;align-items:center;gap:8px;font-size:14px;margin:4px 0 12px;}
+         .danger-zone{border:1px solid #e8c4bf;background:var(--danger-bg);border-radius:8px;padding:12px;margin-top:14px;}
+         .danger-zone p{font-size:13px;color:#7a2a23;margin:0 0 8px;}
+         .btn-danger{background:var(--danger);color:#fff;border:none;border-radius:6px;padding:9px 14px;font-weight:600;font-size:13px;cursor:pointer;}
+         .btn-danger:disabled{opacity:0.4;cursor:not-allowed;}
          .viewing-banner{background:var(--break-bg);color:var(--break);border:1px solid #e3c7b2;border-radius:8px;padding:10px 14px;font-size:14px;font-weight:600;margin-bottom:18px;}
 
          /* Panels */
@@ -148,8 +156,7 @@
                <div id="employee-picker" class="employee-picker hidden">
                   <label for="employee-select">Employee</label>
                   <select id="employee-select" onchange="handleEmployeeChange(this.value)"></select>
-                  <button type="button" class="btn-ghost btn-small owner-only hidden" onclick="handleAddEmployee()" title="Add an employee, change a name, or set who can see Rose's time">Add / rename</button>
-                  <button type="button" class="btn-ghost btn-small owner-only hidden" onclick="handleRemoveEmployee()" title="Remove the selected employee's access (their time records are kept)">Remove</button>
+                  <button type="button" class="btn-ghost btn-small owner-only hidden" onclick="openManageEmployees()" title="Add, rename or remove employees">Manage Employees</button>
                </div>
             </div>
          </header>
@@ -246,6 +253,54 @@
                <button onclick="hideMessage()" class="btn-primary" style="width:100%;">OK</button>
             </div>
          </div>
+         <div id="manageEmployeesModal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center p-4 z-50">
+            <div class="bg-white rounded-xl shadow-2xl max-w-md w-full p-6" style="max-height:92vh;overflow-y:auto;">
+               <div class="flex justify-between items-center">
+                  <h3 class="text-xl font-bold" style="color:var(--ink);">Manage Employees</h3>
+                  <button type="button" class="btn-ghost btn-small" onclick="closeManageEmployees()">Close</button>
+               </div>
+
+               <div class="manage-section" style="border-top:none;margin-top:6px;">
+                  <h4>Add an employee</h4>
+                  <div class="manage-row">
+                     <label class="field-label" for="add-emp-email">Google email they sign in with</label>
+                     <input type="email" id="add-emp-email" class="input" placeholder="name@gmail.com">
+                  </div>
+                  <div class="manage-row">
+                     <label class="field-label" for="add-emp-name">Name on reports</label>
+                     <input type="text" id="add-emp-name" class="input" placeholder="First Last">
+                  </div>
+                  <label class="check-row"><input type="checkbox" id="add-emp-view"> Can see and print others' time (view only)</label>
+                  <button type="button" class="btn-primary" onclick="handleManageAdd()">Add Employee</button>
+               </div>
+
+               <div class="manage-section" id="edit-emp-section">
+                  <h4>Edit an employee</h4>
+                  <div class="manage-row">
+                     <label class="field-label" for="edit-emp-select">Employee</label>
+                     <select id="edit-emp-select" class="input" onchange="loadManageEdit(this.value)"></select>
+                  </div>
+                  <p id="edit-emp-email" class="text-sm text-gray-600" style="margin:-4px 0 10px;"></p>
+                  <div class="manage-row">
+                     <label class="field-label" for="edit-emp-name">Name on reports</label>
+                     <input type="text" id="edit-emp-name" class="input">
+                  </div>
+                  <label class="check-row" id="edit-emp-view-row"><input type="checkbox" id="edit-emp-view"> Can see and print others' time (view only)</label>
+                  <button type="button" class="btn-primary" id="edit-emp-save" onclick="handleManageSave()">Save Changes</button>
+
+                  <div class="danger-zone" id="remove-emp-zone">
+                     <p id="remove-emp-text">Removing someone stops them from signing in. Their time records are kept, so you can still view and print them, and you can restore access later.</p>
+                     <label class="field-label" for="remove-emp-confirm" id="remove-emp-label">Type their name to confirm</label>
+                     <input type="text" id="remove-emp-confirm" class="input" autocomplete="off" oninput="updateRemoveButton()">
+                     <button type="button" class="btn-danger" id="remove-emp-btn" style="margin-top:8px;" onclick="handleManageRemove()" disabled>Remove Employee</button>
+                  </div>
+                  <div class="danger-zone hidden" id="restore-emp-zone" style="background:#eef4f0;border-color:#c5dccd;">
+                     <p style="color:#2f5e45;">This person was removed and can't sign in. Restoring lets them sign in again with their existing time records.</p>
+                     <button type="button" class="btn-primary" onclick="handleManageRestore()">Restore Access</button>
+                  </div>
+               </div>
+            </div>
+         </div>
          <div id="editLogModal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center p-4 z-50">
             <div class="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
                <h3 class="text-xl font-bold mb-2" style="color:var(--ink);">Edit Log Event</h3>
@@ -307,7 +362,7 @@ import {
     resolveAccess, ensureOwnerSetup, watchEmployees, saveEmployee, displayName,
     timeLogCollectionRef, clockStateRef, reportStateRef, employeeDocRef, OWNER_EMPLOYEE_ID,
     getEmployeeUser, loadEmployees, removeEmployee, pickerLabel
-} from "./timeclock-access.js?v=4";
+} from "./timeclock-access.js?v=5";
          // --- State and Constants ---
          let db;
          let auth;
@@ -321,7 +376,7 @@ import {
          const isViewingSomeoneElse = () => access && viewedEmployeeId && viewedEmployeeId !== access.employeeId;
          // Owners can change anyone's time; everyone else only their own (others are view only).
          const canEditViewed = () => isOwner() || (access && viewedEmployeeId === access.employeeId);
-         const canViewEmployee = (id) => isOwner() || (access && (id === access.employeeId || (access.canView || []).includes(id)));
+         const canViewEmployee = (id) => isOwner() || (access && (id === access.employeeId || access.canViewOthers));
          function viewedEmployeeName() {
              const emp = employees.find(e => e.id === viewedEmployeeId);
              if (emp) return displayName(emp);
@@ -1701,9 +1756,16 @@ async function initializeFirebaseAndAuth() {
                             renderEmployeePicker();
                         }, (error) => console.error("Error loading employees:", error));
                     } else {
-                        // Employees: their own record plus anyone they may view (for names and the picker).
-                        employees = await loadEmployees(db, appId, [access.employeeId, ...(access.canView || [])]);
-                        if (employees.length > 1) renderEmployeePicker();
+                        if (access.canViewOthers) {
+                            // May see and print everyone's time: live list of all employees for the picker.
+                            watchEmployees(db, appId, (list) => {
+                                employees = list;
+                                renderEmployeePicker();
+                            }, (error) => console.error("Error loading employees:", error));
+                        } else {
+                            // Only their own record (for the name on printed reports).
+                            employees = await loadEmployees(db, appId, [access.employeeId]);
+                        }
                     }
                     
                     // Enable all functional controls
@@ -1807,7 +1869,7 @@ function escapeHtml(value) {
 
 function applyRoleUI() {
     document.querySelectorAll('.owner-only').forEach(el => el.classList.toggle('hidden', !isOwner()));
-    const showPicker = isOwner() || (access && (access.canView || []).length > 0);
+    const showPicker = isOwner() || (access && access.canViewOthers);
     document.getElementById('employee-picker').classList.toggle('hidden', !showPicker);
 }
 
@@ -1861,55 +1923,130 @@ window.handleEmployeeChange = function(employeeId) {
     loadStateFromFirestore();
 };
 
-window.handleAddEmployee = async function() {
+// =============================================
+// MANAGE EMPLOYEES PANEL (owner only)
+// =============================================
+const manageModal = document.getElementById('manageEmployeesModal');
+let manageEditing = null; // employee record being edited
+
+window.openManageEmployees = function() {
     if (!isOwner()) return;
-    const email = prompt("Google account (email) the employee signs in with.\nTo rename someone, enter their existing email:");
-    if (email === null || !email.trim()) return;
-    const existing = employees.find(emp => emp.email === email.trim().toLowerCase() || emp.id === email.trim().toLowerCase());
-    const name = prompt("Name to show on reports:", existing ? displayName(existing) : "");
-    if (name === null) return;
-    let canViewOwner;
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!(existing && existing.isOwner) && !['roseneedsgrace@gmail.com', 'office@fbcclintonla.com'].includes(normalizedEmail)) {
-        let current = false;
-        try { current = ((await getEmployeeUser(db, appId, normalizedEmail))?.canView || []).includes(OWNER_EMPLOYEE_ID); } catch (e) {}
-        const answer = prompt("Can this person see and print Rose's time reports (view only)? Type yes or no:", current ? "yes" : "no");
-        if (answer === null) return;
-        canViewOwner = /^y/i.test(answer.trim());
-    }
-    try {
-        const employeeId = await saveEmployee(db, appId, email, name.trim(), canViewOwner);
-        showMessage("Employee Saved", `${name.trim() || email.trim()} can now sign in to the time clock with ${email.trim().toLowerCase()}.`, false);
-        if (employeeId !== viewedEmployeeId && !existing) {
-            viewedEmployeeId = employeeId;
-            renderEmployeePicker(); // keeps the dropdown and banner on the person now shown
-            loadStateFromFirestore();
-        }
-    } catch (e) {
-        console.error("Error saving employee:", e);
-        showMessage("Save Error", `Could not save the employee: ${e.message}`, true);
+    document.getElementById('add-emp-email').value = '';
+    document.getElementById('add-emp-name').value = '';
+    document.getElementById('add-emp-view').checked = false;
+    const select = document.getElementById('edit-emp-select');
+    select.innerHTML = employees.map(emp =>
+        `<option value="${escapeHtml(emp.id)}">${escapeHtml(pickerLabel(emp, access.employeeId))}</option>`
+    ).join('');
+    // Start on whoever is on screen, or the first employee who isn't the owner.
+    const firstOther = employees.find(e => !e.isOwner);
+    select.value = employees.some(e => e.id === viewedEmployeeId && !e.isOwner) ? viewedEmployeeId : (firstOther ? firstOther.id : (employees[0] && employees[0].id));
+    loadManageEdit(select.value);
+    manageModal.classList.remove('hidden');
+    manageModal.classList.add('flex');
+};
+
+window.closeManageEmployees = function() {
+    manageModal.classList.remove('flex');
+    manageModal.classList.add('hidden');
+};
+
+window.loadManageEdit = async function(employeeId) {
+    manageEditing = employees.find(e => e.id === employeeId) || null;
+    const isOwnerRecord = !manageEditing || manageEditing.isOwner || employeeId === OWNER_EMPLOYEE_ID;
+    document.getElementById('edit-emp-email').textContent = manageEditing ? (manageEditing.email || manageEditing.id) : '';
+    document.getElementById('edit-emp-name').value = manageEditing ? displayName(manageEditing) : '';
+    document.getElementById('edit-emp-view-row').classList.toggle('hidden', isOwnerRecord);
+    const removed = !!(manageEditing && manageEditing.removedAt);
+    document.getElementById('remove-emp-zone').classList.toggle('hidden', isOwnerRecord || removed);
+    document.getElementById('restore-emp-zone').classList.toggle('hidden', isOwnerRecord || !removed);
+    document.getElementById('remove-emp-confirm').value = '';
+    document.getElementById('remove-emp-label').textContent = manageEditing ? `Type "${displayName(manageEditing)}" to confirm` : 'Type their name to confirm';
+    updateRemoveButton();
+    const viewBox = document.getElementById('edit-emp-view');
+    viewBox.checked = false;
+    if (!isOwnerRecord && !removed) {
+        try {
+            const user = await getEmployeeUser(db, appId, manageEditing.id);
+            viewBox.checked = !!(user && (user.canViewOthers === true || (Array.isArray(user.canView) && user.canView.length > 0)));
+        } catch (e) { console.error("Could not load employee settings:", e); }
     }
 };
 
-window.handleRemoveEmployee = async function() {
-    if (!isOwner()) return;
-    const emp = employees.find(e => e.id === viewedEmployeeId);
-    if (!emp || emp.isOwner || viewedEmployeeId === OWNER_EMPLOYEE_ID) {
-        showMessage("Pick an Employee", "Choose the employee to remove in the Employee dropdown first, then click Remove.", true);
-        return;
-    }
-    if (emp.removedAt) {
-        showMessage("Already Removed", `${displayName(emp)} has already been removed. To give them access again, use Add / rename with ${emp.email || emp.id}.`, false);
-        return;
-    }
-    const ok = confirm(`Remove ${displayName(emp)} (${emp.email || emp.id})?\n\nThey will no longer be able to sign in to the time clock. Their time records are kept, and you can still view and print them here. You can add them back later with Add / rename.`);
-    if (!ok) return;
+window.updateRemoveButton = function() {
+    const typed = document.getElementById('remove-emp-confirm').value.trim().toLowerCase();
+    const expected = manageEditing ? displayName(manageEditing).trim().toLowerCase() : null;
+    document.getElementById('remove-emp-btn').disabled = !expected || typed !== expected;
+};
+
+window.handleManageAdd = async function() {
+    const email = document.getElementById('add-emp-email').value.trim().toLowerCase();
+    const name = document.getElementById('add-emp-name').value.trim();
+    const canView = document.getElementById('add-emp-view').checked;
+    if (!email || !email.includes('@')) { showMessage("Email Needed", "Enter the Google email address the employee signs in with.", true); return; }
+    if (!name) { showMessage("Name Needed", "Enter the name to show on their reports.", true); return; }
+    if (['roseneedsgrace@gmail.com', 'office@fbcclintonla.com'].includes(email)) { showMessage("Already the Owner", "That account is already you, the owner.", true); return; }
+    const existing = employees.find(e => e.id === email);
+    if (existing && !existing.removedAt) { showMessage("Already Added", `${displayName(existing)} is already an employee. Use Edit an employee below to change them.`, true); return; }
     try {
-        await removeEmployee(db, appId, emp.id);
-        showMessage("Employee Removed", `${displayName(emp)} can no longer sign in. Their time records are still here, marked (removed).`, false);
+        const employeeId = await saveEmployee(db, appId, email, name, canView);
+        closeManageEmployees();
+        viewedEmployeeId = employeeId;
+        renderEmployeePicker();
+        loadStateFromFirestore();
+        showMessage("Employee Added", `${name} can now sign in to the time clock with ${email}.`, false);
+    } catch (e) {
+        console.error("Error adding employee:", e);
+        showMessage("Add Failed", `Could not add the employee: ${e.message}`, true);
+    }
+};
+
+window.handleManageSave = async function() {
+    if (!manageEditing) return;
+    const name = document.getElementById('edit-emp-name').value.trim();
+    if (!name) { showMessage("Name Needed", "Enter the name to show on their reports.", true); return; }
+    const isOwnerRecord = manageEditing.isOwner || manageEditing.id === OWNER_EMPLOYEE_ID;
+    try {
+        if (isOwnerRecord) {
+            await saveEmployee(db, appId, OWNER_EMPLOYEE_ID, name);
+        } else if (manageEditing.removedAt) {
+            await setDoc(employeeDocRef(db, appId, manageEditing.id), { name }, { merge: true }); // rename only; stays removed
+        } else {
+            await saveEmployee(db, appId, manageEditing.id, name, document.getElementById('edit-emp-view').checked);
+        }
+        closeManageEmployees();
+        showMessage("Changes Saved", `Saved changes for ${name}.`, false);
+    } catch (e) {
+        console.error("Error saving employee:", e);
+        showMessage("Save Failed", `Could not save the changes: ${e.message}`, true);
+    }
+};
+
+window.handleManageRemove = async function() {
+    if (!manageEditing || manageEditing.isOwner || manageEditing.id === OWNER_EMPLOYEE_ID) return;
+    const typed = document.getElementById('remove-emp-confirm').value.trim().toLowerCase();
+    if (typed !== displayName(manageEditing).trim().toLowerCase()) return;
+    const name = displayName(manageEditing);
+    try {
+        await removeEmployee(db, appId, manageEditing.id);
+        closeManageEmployees();
+        showMessage("Employee Removed", `${name} can no longer sign in. Their time records are kept and still show here, marked (removed).`, false);
     } catch (e) {
         console.error("Error removing employee:", e);
         showMessage("Remove Failed", `Could not remove the employee: ${e.message}`, true);
+    }
+};
+
+window.handleManageRestore = async function() {
+    if (!manageEditing) return;
+    const name = document.getElementById('edit-emp-name').value.trim() || displayName(manageEditing);
+    try {
+        await saveEmployee(db, appId, manageEditing.id, name, document.getElementById('edit-emp-view').checked);
+        closeManageEmployees();
+        showMessage("Access Restored", `${name} can sign in again.`, false);
+    } catch (e) {
+        console.error("Error restoring employee:", e);
+        showMessage("Restore Failed", `Could not restore access: ${e.message}`, true);
     }
 };
 

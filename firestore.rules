@@ -37,8 +37,8 @@ allow write: if false;
 // Separate from public/data (which the visits app also uses), so sections 1-3 don't apply here.
 // Owners: both owner accounts can see and fix everyone's time and manage employees.
 // Employees: listed in timeclock/config/users/{email}; they can see and fix their own
-// time (clock, logs, report cutoff). If their users record has canView: [employeeIds],
-// they can also see (not change) those people's time, e.g. to print the owner's report.
+// time (clock, logs, report cutoff). If their users record has canViewOthers: true,
+// they can also see (not change) everyone else's time, e.g. to print the owner's report.
 match /artifacts/{appId}/timeclock/config {
   function signedIn() {
     return request.auth != null
@@ -56,12 +56,12 @@ match /artifacts/{appId}/timeclock/config {
     return signedIn() && exists(myUserPath()) && get(myUserPath()).data.employeeId == employeeId;
   }
   function canSee(employeeId) { return isOwner() || isEmployee(employeeId); }
-  function isViewer(employeeId) {
+  function isViewer() {
     return signedIn() && exists(myUserPath())
-      && ('canView' in get(myUserPath()).data)
-      && (employeeId in get(myUserPath()).data.canView);
+      && ('canViewOthers' in get(myUserPath()).data)
+      && get(myUserPath()).data.canViewOthers == true;
   }
-  function canView(employeeId) { return canSee(employeeId) || isViewer(employeeId); }
+  function canView(employeeId) { return canSee(employeeId) || isViewer(); }
 
   match /users/{userEmail} {
     allow read: if isOwner() || (signedIn() && myEmail() == userEmail);
