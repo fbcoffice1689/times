@@ -16,7 +16,7 @@ import {
 
 export const OWNER_EMAILS = ['roseneedsgrace@gmail.com', 'office@fbcclintonla.com'];
 export const OWNER_EMPLOYEE_ID = 'roseneedsgrace@gmail.com';
-export const OWNER_DEFAULT_NAME = 'Rosemary E. Pyles';
+export const OWNER_DEFAULT_NAME = 'Rose Pyles';
 
 export function tcRoot(appId) {
   return `artifacts/${appId}/timeclock/config`;

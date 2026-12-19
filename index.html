@@ -319,7 +319,7 @@ import {
          function viewedEmployeeName() {
              const emp = employees.find(e => e.id === viewedEmployeeId);
              if (emp) return displayName(emp);
-             if (viewedEmployeeId === OWNER_EMPLOYEE_ID) return 'Rosemary E. Pyles';
+             if (viewedEmployeeId === OWNER_EMPLOYEE_ID) return 'Rose Pyles';
              return viewedEmployeeId || '';
          }
          const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
