@@ -145,10 +145,10 @@
             <div class="head-right">
                <a class="nav-link" href="log-recategorizer.html">Log Recategorizer &rarr;</a>
                <span id="user-id-display" class="loading-text loading-shimmer rounded">Initializing user...</span>
-               <div id="employee-picker" class="employee-picker owner-only hidden">
+               <div id="employee-picker" class="employee-picker hidden">
                   <label for="employee-select">Employee</label>
                   <select id="employee-select" onchange="handleEmployeeChange(this.value)"></select>
-                  <button type="button" class="btn-ghost btn-small" onclick="handleAddEmployee()" title="Add an employee or change a name">Add / rename</button>
+                  <button type="button" class="btn-ghost btn-small owner-only hidden" onclick="handleAddEmployee()" title="Add an employee, change a name, or set who can see Rose's time">Add / rename</button>
                </div>
             </div>
          </header>
@@ -163,6 +163,7 @@
          <div class="top-grid no-print">
             <div class="panel">
                <h2 class="panel-title">Clock</h2>
+               <p id="view-only-note" class="hidden" style="font-size:13px;color:var(--muted);margin:0 0 8px;">View only. You can see and print this time, but not change it.</p>
                <div id="status-display">
                   <div class="status-row">Clock status
                      <span id="clock-status-pill" class="status-pill loading-text loading-shimmer">Loading...</span>
@@ -171,7 +172,7 @@
                      <span id="break-status-pill" class="status-pill loading-text loading-shimmer">Loading...</span>
                   </div>
                </div>
-               <div class="action-stack">
+               <div class="action-stack" id="clock-actions">
                   <button id="clock-toggle-btn" onclick="handleClockToggle()" class="btn-big" disabled>Initializing...</button>
                   <button id="break-toggle-btn" onclick="handleBreakToggle()" class="btn-big btn-break" disabled>Initializing...</button>
                </div>
@@ -182,7 +183,7 @@
                <div class="field-label" style="color:#b8cbd4;">Work time</div>
                <div id="total-work-time" class="big-time loading-text loading-shimmer rounded">00:00:00</div>
                <div class="period-sub"><span>Break time</span><span id="total-break-time" class="loading-text loading-shimmer rounded">00:00:00</span></div>
-               <p id="report-since" class="period-since">Since <span id="last-reported-date" class="loading-text loading-shimmer rounded">Loading date...</span><span> · <a href="log-recategorizer.html">change cutoff</a></span></p>
+               <p id="report-since" class="period-since">Since <span id="last-reported-date" class="loading-text loading-shimmer rounded">Loading date...</span><span id="change-cutoff-link"> · <a href="log-recategorizer.html">change cutoff</a></span></p>
                <button id="mark-reported-btn" onclick="handleMarkReported()" class="btn-report owner-only hidden" disabled>Mark All as Reported</button>
             </div>
          </div>
@@ -303,7 +304,8 @@ import {
 import { getFirestore, doc, setDoc, onSnapshot, collection, addDoc, updateDoc, deleteDoc, query, orderBy, getDocs, getDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import {
     resolveAccess, ensureOwnerSetup, watchEmployees, saveEmployee, displayName,
-    timeLogCollectionRef, clockStateRef, reportStateRef, employeeDocRef, OWNER_EMPLOYEE_ID
+    timeLogCollectionRef, clockStateRef, reportStateRef, employeeDocRef, OWNER_EMPLOYEE_ID,
+    getEmployeeUser, loadEmployees
 } from "./timeclock-access.js";
          // --- State and Constants ---
          let db;
@@ -316,6 +318,9 @@ import {
          let tasksListenerStarted = false;
          const isOwner = () => access && access.role === 'owner';
          const isViewingSomeoneElse = () => access && viewedEmployeeId && viewedEmployeeId !== access.employeeId;
+         // Owners can change anyone's time; everyone else only their own (others are view only).
+         const canEditViewed = () => isOwner() || (access && viewedEmployeeId === access.employeeId);
+         const canViewEmployee = (id) => isOwner() || (access && (id === access.employeeId || (access.canView || []).includes(id)));
          function viewedEmployeeName() {
              const emp = employees.find(e => e.id === viewedEmployeeId);
              if (emp) return displayName(emp);
@@ -471,6 +476,7 @@ import {
                  breakToggleBtn.className = 'btn-big btn-break';
                  breakToggleBtn.disabled = !currentState.isClockedIn;
              }
+             applyViewPermissions();
          }
          
 // ========================================
@@ -994,6 +1000,7 @@ window.handleSaveTaskEdit = async function(taskId) {
          // --- Log Management Handlers ---
          
          window.handleLogViewToggle = function() {
+             if (!canEditViewed()) return; // view only
              isManagingLogs = !isManagingLogs;
              renderMainLogView();
          }
@@ -1024,6 +1031,7 @@ window.handleSaveTaskEdit = async function(taskId) {
          }
          
          window.handleSaveEdit = async function() {
+             if (!canEditViewed()) return; // view only
              const logId = editingLogIdEl.value;
              const newDateStr = editDateEl.value;
              const newTimeStr = editTimeEl.value;
@@ -1062,6 +1070,7 @@ window.handleSaveTaskEdit = async function(taskId) {
          }
          
 	window.handleDeleteEvent = async function(logId, logType) { // 🟢 FIX: logType must be defined here
+             if (!canEditViewed()) return; // view only
     // The alert uses logType to confirm the deletion (prevents the ReferenceError)
     if (!confirm(`Are you sure you want to delete the ${logType} event (ID: ${logId.substring(0, 8)}...)? This action cannot be undone and will affect your reports.`)) {
         return;
@@ -1366,6 +1375,7 @@ window.toggleTaskCompletion = async function(taskId, isCurrentlyCompleted) {
          }
 
          window.handleClockToggle = async function() {
+             if (!canEditViewed()) return; // view only
              const newState = !currentState.isClockedIn;
              if (!confirmActingForSomeoneElse(newState ? 'Clock IN' : 'Clock OUT')) return;
              
@@ -1390,6 +1400,7 @@ window.toggleTaskCompletion = async function(taskId, isCurrentlyCompleted) {
          }
          
          window.handleBreakToggle = async function() {
+             if (!canEditViewed()) return; // view only
              if (!currentState.isClockedIn) {
                  showMessage("Action Blocked", "You must be clocked in to start or end a break.", true);
                  return;
@@ -1689,11 +1700,9 @@ async function initializeFirebaseAndAuth() {
                             renderEmployeePicker();
                         }, (error) => console.error("Error loading employees:", error));
                     } else {
-                        // Employees: load their own name for printed reports.
-                        try {
-                            const mine = await getDoc(employeeDocRef(db, appId, access.employeeId));
-                            if (mine.exists()) employees = [{ id: mine.id, ...mine.data() }];
-                        } catch (e) { console.error("Could not load employee name:", e); }
+                        // Employees: their own record plus anyone they may view (for names and the picker).
+                        employees = await loadEmployees(db, appId, [access.employeeId, ...(access.canView || [])]);
+                        if (employees.length > 1) renderEmployeePicker();
                     }
                     
                     // Enable all functional controls
@@ -1797,13 +1806,28 @@ function escapeHtml(value) {
 
 function applyRoleUI() {
     document.querySelectorAll('.owner-only').forEach(el => el.classList.toggle('hidden', !isOwner()));
+    const showPicker = isOwner() || (access && (access.canView || []).length > 0);
+    document.getElementById('employee-picker').classList.toggle('hidden', !showPicker);
+}
+
+// Hides the controls that would change time when the person on screen is view only.
+function applyViewPermissions() {
+    const editable = canEditViewed();
+    document.getElementById('clock-actions').classList.toggle('hidden', !editable);
+    document.getElementById('view-only-note').classList.toggle('hidden', editable);
+    document.getElementById('change-cutoff-link').classList.toggle('hidden', !editable);
+    manageLogsBtn.classList.toggle('hidden', !editable);
+    if (!editable && isManagingLogs) {
+        isManagingLogs = false;
+        renderMainLogView();
+    }
 }
 
 function renderEmployeePicker() {
     const select = document.getElementById('employee-select');
     if (!select) return;
     select.innerHTML = employees.map(emp =>
-        `<option value="${escapeHtml(emp.id)}">${escapeHtml(displayName(emp))}${emp.isOwner ? ' (me)' : ''}</option>`
+        `<option value="${escapeHtml(emp.id)}">${escapeHtml(displayName(emp))}${access && emp.id === access.employeeId ? ' (me)' : ''}</option>`
     ).join('');
     if (!employees.some(emp => emp.id === viewedEmployeeId)) {
         const opt = document.createElement('option');
@@ -1817,7 +1841,10 @@ function renderEmployeePicker() {
 
 function updateViewingBanner() {
     const banner = document.getElementById('viewing-banner');
-    if (isViewingSomeoneElse()) {
+    if (isViewingSomeoneElse() && !canEditViewed()) {
+        banner.textContent = `Viewing ${viewedEmployeeName()}'s time (view only). Use Print Report to print it.`;
+        banner.classList.remove('hidden');
+    } else if (isViewingSomeoneElse()) {
         banner.textContent = `Viewing ${viewedEmployeeName()}'s time. Clocking in or out, breaks, edits and reporting here change their record, not yours.`;
         banner.classList.remove('hidden');
     } else {
@@ -1826,9 +1853,10 @@ function updateViewingBanner() {
 }
 
 window.handleEmployeeChange = function(employeeId) {
-    if (!isOwner() || !employeeId || employeeId === viewedEmployeeId) return;
+    if (!employeeId || employeeId === viewedEmployeeId || !canViewEmployee(employeeId)) return;
     viewedEmployeeId = employeeId;
     updateViewingBanner();
+    applyViewPermissions();
     loadStateFromFirestore();
 };
 
@@ -1839,8 +1867,17 @@ window.handleAddEmployee = async function() {
     const existing = employees.find(emp => emp.email === email.trim().toLowerCase() || emp.id === email.trim().toLowerCase());
     const name = prompt("Name to show on reports:", existing ? displayName(existing) : "");
     if (name === null) return;
+    let canViewOwner;
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!(existing && existing.isOwner) && !['roseneedsgrace@gmail.com', 'office@fbcclintonla.com'].includes(normalizedEmail)) {
+        let current = false;
+        try { current = ((await getEmployeeUser(db, appId, normalizedEmail))?.canView || []).includes(OWNER_EMPLOYEE_ID); } catch (e) {}
+        const answer = prompt("Can this person see and print Rose's time reports (view only)? Type yes or no:", current ? "yes" : "no");
+        if (answer === null) return;
+        canViewOwner = /^y/i.test(answer.trim());
+    }
     try {
-        const employeeId = await saveEmployee(db, appId, email, name.trim());
+        const employeeId = await saveEmployee(db, appId, email, name.trim(), canViewOwner);
         showMessage("Employee Saved", `${name.trim() || email.trim()} can now sign in to the time clock with ${email.trim().toLowerCase()}.`, false);
         if (employeeId !== viewedEmployeeId && !existing) {
             viewedEmployeeId = employeeId;
