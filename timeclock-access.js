@@ -13,7 +13,7 @@
 // share one employee record (the owner's own time).
 
 import {
-  doc, getDoc, setDoc, collection, getDocs, writeBatch, onSnapshot, query
+  doc, getDoc, setDoc, collection, getDocs, writeBatch, onSnapshot, query, deleteField
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
 export const OWNER_EMAILS = ['roseneedsgrace@gmail.com', 'office@fbcclintonla.com'];
@@ -123,7 +123,8 @@ export function watchEmployees(db, appId, callback, onError) {
   return onSnapshot(query(collection(db, `${tcRoot(appId)}/employees`)), (snap) => {
     const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     list.sort((a, b) => {
-      if (a.isOwner !== b.isOwner) return a.isOwner ? -1 : 1;
+      if (!!a.isOwner !== !!b.isOwner) return a.isOwner ? -1 : 1;
+      if (!!a.removedAt !== !!b.removedAt) return a.removedAt ? 1 : -1;
       return displayName(a).localeCompare(displayName(b));
     });
     callback(list);
@@ -149,12 +150,25 @@ export async function saveEmployee(db, appId, email, name, canViewOwner) {
   const userFields = { role: 'employee', employeeId: normalized };
   if (typeof canViewOwner === 'boolean') userFields.canView = canViewOwner ? [OWNER_EMPLOYEE_ID] : [];
   batch.set(doc(db, `${tcRoot(appId)}/users/${normalized}`), userFields, { merge: true });
-  batch.set(employeeDocRef(db, appId, normalized), { name: name || '', email: normalized, isOwner: false }, { merge: true });
+  // Re-adding someone who was removed gives them access again.
+  batch.set(employeeDocRef(db, appId, normalized), { name: name || '', email: normalized, isOwner: false, removedAt: deleteField() }, { merge: true });
   // Only start a fresh clock and report period for someone new; never reset an existing one.
   if (!clockSnap.exists()) batch.set(clockRef, { isClockedIn: false, isUserOnBreak: false });
   if (!reportSnap.exists()) batch.set(reportRef, { lastReportTimestamp: null });
   await batch.commit();
   return normalized;
+}
+
+/**
+ * Owner only. Takes away an employee's sign-in (and any view permission) but keeps
+ * all of their time records, so the owner can still view and print them.
+ */
+export async function removeEmployee(db, appId, employeeId) {
+  if (!employeeId || employeeId === OWNER_EMPLOYEE_ID) throw new Error('The owner cannot be removed.');
+  const batch = writeBatch(db);
+  batch.delete(doc(db, `${tcRoot(appId)}/users/${employeeId}`));
+  batch.set(employeeDocRef(db, appId, employeeId), { removedAt: new Date().toISOString() }, { merge: true });
+  await batch.commit();
 }
 
 /** Owner only. Reads an employee's sign-in settings (e.g. canView). */
@@ -180,4 +194,12 @@ export async function loadEmployees(db, appId, ids) {
 export function displayName(emp) {
   if (!emp) return '';
   return (emp.name && emp.name.trim()) || emp.email || emp.id;
+}
+
+/** Name for dropdowns: marks people who were removed. */
+export function pickerLabel(emp, myEmployeeId) {
+  let label = displayName(emp);
+  if (emp && emp.id === myEmployeeId) label += ' (me)';
+  if (emp && emp.removedAt) label += ' (removed)';
+  return label;
 }

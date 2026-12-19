@@ -149,6 +149,7 @@
                   <label for="employee-select">Employee</label>
                   <select id="employee-select" onchange="handleEmployeeChange(this.value)"></select>
                   <button type="button" class="btn-ghost btn-small owner-only hidden" onclick="handleAddEmployee()" title="Add an employee, change a name, or set who can see Rose's time">Add / rename</button>
+                  <button type="button" class="btn-ghost btn-small owner-only hidden" onclick="handleRemoveEmployee()" title="Remove the selected employee's access (their time records are kept)">Remove</button>
                </div>
             </div>
          </header>
@@ -305,8 +306,8 @@ import { getFirestore, doc, setDoc, onSnapshot, collection, addDoc, updateDoc, d
 import {
     resolveAccess, ensureOwnerSetup, watchEmployees, saveEmployee, displayName,
     timeLogCollectionRef, clockStateRef, reportStateRef, employeeDocRef, OWNER_EMPLOYEE_ID,
-    getEmployeeUser, loadEmployees
-} from "./timeclock-access.js?v=3";
+    getEmployeeUser, loadEmployees, removeEmployee, pickerLabel
+} from "./timeclock-access.js?v=4";
          // --- State and Constants ---
          let db;
          let auth;
@@ -1827,7 +1828,7 @@ function renderEmployeePicker() {
     const select = document.getElementById('employee-select');
     if (!select) return;
     select.innerHTML = employees.map(emp =>
-        `<option value="${escapeHtml(emp.id)}">${escapeHtml(displayName(emp))}${access && emp.id === access.employeeId ? ' (me)' : ''}</option>`
+        `<option value="${escapeHtml(emp.id)}">${escapeHtml(pickerLabel(emp, access && access.employeeId))}</option>`
     ).join('');
     if (!employees.some(emp => emp.id === viewedEmployeeId)) {
         const opt = document.createElement('option');
@@ -1887,6 +1888,28 @@ window.handleAddEmployee = async function() {
     } catch (e) {
         console.error("Error saving employee:", e);
         showMessage("Save Error", `Could not save the employee: ${e.message}`, true);
+    }
+};
+
+window.handleRemoveEmployee = async function() {
+    if (!isOwner()) return;
+    const emp = employees.find(e => e.id === viewedEmployeeId);
+    if (!emp || emp.isOwner || viewedEmployeeId === OWNER_EMPLOYEE_ID) {
+        showMessage("Pick an Employee", "Choose the employee to remove in the Employee dropdown first, then click Remove.", true);
+        return;
+    }
+    if (emp.removedAt) {
+        showMessage("Already Removed", `${displayName(emp)} has already been removed. To give them access again, use Add / rename with ${emp.email || emp.id}.`, false);
+        return;
+    }
+    const ok = confirm(`Remove ${displayName(emp)} (${emp.email || emp.id})?\n\nThey will no longer be able to sign in to the time clock. Their time records are kept, and you can still view and print them here. You can add them back later with Add / rename.`);
+    if (!ok) return;
+    try {
+        await removeEmployee(db, appId, emp.id);
+        showMessage("Employee Removed", `${displayName(emp)} can no longer sign in. Their time records are still here, marked (removed).`, false);
+    } catch (e) {
+        console.error("Error removing employee:", e);
+        showMessage("Remove Failed", `Could not remove the employee: ${e.message}`, true);
     }
 };
 

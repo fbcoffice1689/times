@@ -394,8 +394,8 @@
   } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
   import {
     resolveAccess, ensureOwnerSetup, watchEmployees, displayName,
-    timeLogCollectionRef, reportStateRef, OWNER_EMPLOYEE_ID
-  } from "./timeclock-access.js?v=3";
+    timeLogCollectionRef, reportStateRef, OWNER_EMPLOYEE_ID, pickerLabel
+  } from "./timeclock-access.js?v=4";
 
   const appId = __app_id;
   const firebaseConfig = JSON.parse(__firebase_config);
@@ -452,7 +452,7 @@
   function renderEmployeePicker() {
     const select = document.getElementById('employee-select');
     select.innerHTML = employees.map((emp) =>
-      `<option value="${escapeHtml(emp.id)}">${escapeHtml(displayName(emp))}${emp.isOwner ? ' (me)' : ''}</option>`
+      `<option value="${escapeHtml(emp.id)}">${escapeHtml(pickerLabel(emp, OWNER_EMPLOYEE_ID))}</option>`
     ).join('');
     select.value = viewedEmployeeId;
     document.getElementById('employee-picker').style.display = 'flex';
